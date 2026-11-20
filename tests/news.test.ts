@@ -32,3 +32,11 @@ describe("classify", () => {
     expect(importanceScore({ priorityRank: 7, hasPrimary: false, reputableCount: 0, articleCount: 1, clickbait: false }).importance).toBe("low");
   });
 });
+
+describe("verification heuristics", () => {
+  it("does not treat company forecasts as speculation", () => {
+    expect(classify("Nvidia forecasts fourth-quarter revenue above estimates", null, false).verification).toBe("reported");
+    expect(classify("Meta raises 2027 capex forecast for AI data centers", null, false).verification).toBe("reported");
+  });
+  it("flags rumours", () => expect(classify("Rumor: Nvidia could buy a chip startup", null, false).verification).toBe("speculative"));
+});

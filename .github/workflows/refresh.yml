@@ -1,0 +1,18 @@
+# Free scheduler: calls the app's refresh endpoint every 15 minutes.
+# Requires repository secrets APP_URL (e.g. https://your-app.vercel.app) and CRON_SECRET.
+# The endpoint itself decides which jobs are due, so frequent calls are cheap.
+name: Scheduled data refresh
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    if: ${{ vars.REFRESH_ENABLED == 'true' }}
+    steps:
+      - name: Call refresh endpoint
+        run: |
+          curl --fail-with-body -sS --max-time 290 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/refresh"

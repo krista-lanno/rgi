@@ -81,7 +81,8 @@ export async function getPortfolioState() {
     }
     return { ...st, actual: b?.actual ?? 0, remaining: b?.remaining ?? st.plannedAmount, triggerLevel: level, conditionMet, hint };
   });
-  const nextStage = stages.find((st) => st.status !== "completed" && st.status !== "skipped" && st.triggerType !== "reserve") ?? stages.find((st) => st.status === "available") ?? null;
+  const isOpen = (st: StageView) => st.status !== "completed" && st.status !== "skipped" && st.remaining > 0.005;
+  const nextStage = stages.find((st) => isOpen(st) && st.triggerType !== "reserve") ?? stages.find((st) => isOpen(st)) ?? null;
   return {
     strategy,
     stages,

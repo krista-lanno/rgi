@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import type { DB } from "./client";
 import * as s from "./schema";
 import { DATA_SOURCES, DEFAULT_STAGES, HISTORICAL_CASES, INITIAL_REFERENCE, RISK_INDICATORS } from "./seed-data";
@@ -10,6 +9,11 @@ export async function ensureSeeded(db: DB) {
     const [user] = await db.insert(s.users).values({ displayName: "Investor" }).returning();
     await db.insert(s.userSettings).values({ userId: user.id });
     await createDefaultStrategy(db, user.id);
+    // Historical cases are only seeded once so that cases you delete stay deleted.
+    await db
+      .insert(s.historicalCases)
+      .values(HISTORICAL_CASES.map((c) => ({ ...c, isSeed: true })))
+      .onConflictDoNothing({ target: s.historicalCases.slug });
   }
 
   await db
@@ -22,12 +26,7 @@ export async function ensureSeeded(db: DB) {
     .values(RISK_INDICATORS.map((r) => ({ ...r, status: "insufficient_data", direction: "unknown" })))
     .onConflictDoNothing({ target: s.riskIndicators.key });
 
-  await db
-    .insert(s.historicalCases)
-    .values(HISTORICAL_CASES.map((c) => ({ ...c, isSeed: true })))
-    .onConflictDoNothing({ target: s.historicalCases.slug });
 
-  await db.execute(sql`select 1`);
 }
 
 export async function createDefaultStrategy(db: DB, userId: number, opts?: { referencePrice?: number; referenceAt?: Date; referenceNote?: string; totalBudget?: number }) {

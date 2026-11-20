@@ -114,7 +114,7 @@ const CLICKBAIT = [
   /\b(price prediction|price target \d{4})\b/i,
 ];
 
-const SPECULATIVE = /\b(could|might|may|rumou?r\w*|speculat\w*|predict\w*|forecast\w*|bets?|expected to)\b/i;
+const SPECULATIVE = /\b(could|might|rumou?r\w*|speculat\w*|predicts?|prediction|bets?|price target)\b/i;
 const REPORTED = /\b(reportedly|people familiar|sources? (say|said)|according to (a )?(report|sources|people)|report says|exclusive)\b/i;
 const ALLEGED = /\b(alleg\w*|accus\w*|claims?|lawsuit|complaint|sued)\b/i;
 

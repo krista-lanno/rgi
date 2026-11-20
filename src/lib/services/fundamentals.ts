@@ -8,7 +8,7 @@ import type { JobResult } from "./jobs";
 
 export const PEER_CIKS: Record<string, number> = { AMD: 2488, AVGO: 1730168, INTC: 50863 };
 
-async function storeParsed(symbol: string, cik: number, rows: ReturnType<typeof parseCompanyFacts>) {
+export async function storeParsed(symbol: string, cik: number, rows: ReturnType<typeof parseCompanyFacts>) {
   const db = await getDb();
   const now = new Date();
   const values = rows.map((r) => ({
