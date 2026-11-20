@@ -1,10 +1,12 @@
-# Free scheduler: calls the app's refresh endpoint every 15 minutes.
+# Free scheduler: calls the app's refresh endpoint every 30 minutes.
+# Private repos get 2000 free Actions minutes/month and each run bills at least 1 minute,
+# so every 30 min (~1440 runs) fits; every 15 min would not. For 15-min updates use cron-job.org instead.
 # Requires repository secrets APP_URL (e.g. https://your-app.vercel.app) and CRON_SECRET.
 # The endpoint itself decides which jobs are due, so frequent calls are cheap.
 name: Scheduled data refresh
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 jobs:
   refresh:

@@ -81,7 +81,7 @@ npm run db:setup       # applies drizzle/*.sql and seeds defaults (idempotent)
 `GET /api/cron/refresh` with header `Authorization: Bearer $CRON_SECRET` runs whatever is due: quotes every 15 min in US sessions, history, news every 30 min, macro and fundamentals every 12 h, AI outlook daily (or sooner after high-importance news). `?job=news` runs one job.
 
 - **Local:** `npm run refresh` (what's due), `npm run refresh -- all`, or `npm run refresh -- news`.
-- **GitHub Actions (free):** `.github/workflows/refresh.yml` calls the endpoint every 15 minutes. Add repository secrets `APP_URL` and `CRON_SECRET`, and a repository variable `REFRESH_ENABLED=true`.
+- **GitHub Actions (free):** `.github/workflows/refresh.yml` calls the endpoint every 30 minutes (every 15 would exceed the 2000 free minutes/month on a private repo; use cron-job.org for that). Add repository secrets `APP_URL` and `CRON_SECRET`, and a repository variable `REFRESH_ENABLED=true`.
 - **Vercel Cron:** `vercel.json` includes a daily run (Hobby plan limit). On Pro you can change it to `*/15 * * * *`.
 
 ## Deploying
