@@ -48,3 +48,17 @@ export const num = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/**
+ * Human-readable error text. Database errors from Drizzle wrap the real cause behind a dump of the
+ * query and parameters; this returns the underlying message instead.
+ */
+export function errMsg(e: unknown, max = 500): string {
+  const cause = (e as { cause?: unknown })?.cause;
+  const base = cause instanceof Error ? cause.message : e instanceof Error ? e.message : String(e);
+  const firstLine = base.startsWith("Failed query:") ? "Database query failed (details in server log)" : base;
+  return redact(firstLine).slice(0, max);
+}
+
+/** True for errors thrown by the database layer (so they are not blamed on a data provider). */
+export const isDbError = (e: unknown) => typeof (e as { query?: unknown })?.query === "string";

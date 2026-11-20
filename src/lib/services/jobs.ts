@@ -1,5 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema as s } from "../db/client";
+import { errMsg } from "../providers/http";
 
 export type JobResult = { items: number; message?: string; status?: "success" | "partial" | "error" };
 
@@ -12,7 +13,8 @@ export async function runJob(job: string, trigger: "manual" | "cron", fn: () => 
     await db.update(s.scheduledJobs).set({ status, message: r.message ?? null, itemsProcessed: r.items, finishedAt: new Date() }).where(eq(s.scheduledJobs.id, row.id));
     return { ...r, status };
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
+    console.error(`[job ${job}]`, e);
+    const message = errMsg(e, 1000);
     await db.update(s.scheduledJobs).set({ status: "error", message: message.slice(0, 1000), finishedAt: new Date() }).where(eq(s.scheduledJobs.id, row.id));
     return { items: 0, message, status: "error" };
   }

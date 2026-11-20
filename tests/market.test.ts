@@ -48,3 +48,17 @@ describe("indicators", () => {
     expect(annualizedVolatility(bars([1, 2, 3]))).toBeNull();
   });
 });
+
+import { dedupeBars } from "@/lib/services/market";
+describe("dedupeBars", () => {
+  it("keeps one bar per timestamp (providers sometimes repeat the first week)", () => {
+    const t = new Date("1999-01-18T00:00:00Z");
+    const out = dedupeBars([
+      { ts: t, open: 1, high: 1, low: 1, close: 0.4, volume: 1 },
+      { ts: t, open: 1, high: 1, low: 1, close: 0.41, volume: 2 },
+      { ts: new Date("1999-01-25T00:00:00Z"), open: 1, high: 1, low: 1, close: 0.42, volume: 3 },
+    ]);
+    expect(out).toHaveLength(2);
+    expect(out[0].close).toBe(0.41);
+  });
+});

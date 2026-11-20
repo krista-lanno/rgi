@@ -4,6 +4,7 @@ import { tdQuote, tdTimeSeries, twelveDataConfigured, type ProviderBar, type Pro
 import { fhMarketStatus, fhQuote, finnhubConfigured, type MarketStatus } from "../providers/finnhub";
 import { fredObservations, fredConfigured, FRED_SERIES } from "../providers/fred";
 import { markSource, isNotConfigured } from "./sources";
+import { errMsg, isDbError } from "../providers/http";
 import { estimateUsMarketSession, quoteFreshness, ageFreshness, type Freshness } from "../freshness";
 import type { JobResult } from "./jobs";
 
@@ -40,7 +41,15 @@ async function upsertQuote(q: ProviderQuote) {
   await db.insert(s.quotes).values(values).onConflictDoUpdate({ target: s.quotes.symbol, set: values });
 }
 
-export async function upsertBars(symbol: string, interval: string, bars: ProviderBar[], source: string) {
+/** Keeps the last bar per timestamp. A repeated timestamp in one upsert makes Postgres reject the whole batch. */
+export function dedupeBars(bars: ProviderBar[]): ProviderBar[] {
+  const byTs = new Map<number, ProviderBar>();
+  for (const b of bars) byTs.set(b.ts.getTime(), b);
+  return [...byTs.values()].sort((a, b) => a.ts.getTime() - b.ts.getTime());
+}
+
+export async function upsertBars(symbol: string, interval: string, input: ProviderBar[], source: string) {
+  const bars = dedupeBars(input);
   if (!bars.length) return 0;
   const db = await getDb();
   const now = new Date();
@@ -74,7 +83,7 @@ export async function refreshQuotes(symbols: string[] = [PRIMARY, SEMIS_ETF]): P
         await markSource("twelvedata", { ok: true });
       } catch (e) {
         await markSource("twelvedata", { ok: false, error: e });
-        errors.push(String((e as Error).message));
+        errors.push(errMsg(e));
       }
     }
     if (!q && finnhubConfigured()) {
@@ -83,7 +92,7 @@ export async function refreshQuotes(symbols: string[] = [PRIMARY, SEMIS_ETF]): P
         await markSource("finnhub", { ok: true });
       } catch (e) {
         await markSource("finnhub", { ok: false, error: e });
-        errors.push(String((e as Error).message));
+        errors.push(errMsg(e));
       }
     }
     if (q) {
@@ -121,8 +130,8 @@ export async function refreshHistory(symbols: string[] = [PRIMARY, SEMIS_ETF], o
       }
       await markSource("twelvedata", { ok: true });
     } catch (e) {
-      await markSource("twelvedata", { ok: false, error: e });
-      errors.push((e as Error).message);
+      if (!isDbError(e)) await markSource("twelvedata", { ok: false, error: e });
+      errors.push(errMsg(e));
     }
   }
   return { items: n, status: errors.length ? (n ? "partial" : "error") : "success", message: errors.join(" | ") || undefined };
@@ -146,7 +155,7 @@ export async function refreshMacro(): Promise<JobResult> {
       await markSource("fred", { ok: true });
     } catch (e) {
       await markSource("fred", { ok: false, error: e });
-      errors.push((e as Error).message);
+      errors.push(errMsg(e));
       if (isNotConfigured(e)) break;
     }
   }

@@ -5,6 +5,7 @@ import { fhCompanyNews, finnhubConfigured } from "../providers/finnhub";
 import { secRecentFilings, NVDA_CIK } from "../providers/sec";
 import { canonicalUrl, classify, findMatchingEvent, importanceScore, isReputable, normalizeTitle, titleTokens, type Category } from "../calc/news";
 import { markSource } from "./sources";
+import { errMsg } from "../providers/http";
 import { notify } from "./notifications";
 import { aiStatus, getLLM } from "../ai/provider";
 import { NewsEnrichSchema } from "../ai/schemas";
@@ -58,8 +59,14 @@ async function collectAll(): Promise<{ items: RawItem[]; errors: string[] }> {
   const sources = await db.select().from(s.dataSources).where(and(eq(s.dataSources.enabled, true), inArray(s.dataSources.kind, ["news", "filings"])));
   const items: RawItem[] = [];
   const errors: string[] = [];
+  let lastGoogle = 0;
   for (const src of sources) {
     try {
+      if (src.url?.includes("news.google.com")) {
+        const wait = 4000 - (Date.now() - lastGoogle);
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        lastGoogle = Date.now();
+      }
       if (src.key === "sec_filings") {
         items.push(...(await collectSecFilings()));
       } else if (src.key === "finnhub_news") {
@@ -78,7 +85,7 @@ async function collectAll(): Promise<{ items: RawItem[]; errors: string[] }> {
       await markSource(src.key, { ok: true });
     } catch (e) {
       await markSource(src.key, { ok: false, error: e });
-      errors.push(`${src.name}: ${(e as Error).message}`);
+      errors.push(`${src.name}: ${errMsg(e)}`);
     }
   }
   const cutoff = Date.now() - MAX_AGE_DAYS * 86_400_000;
@@ -205,7 +212,7 @@ export async function enrichEvents(limit = 12): Promise<{ enriched: number; erro
         }
       }
     } catch (e) {
-      const msg = (e as Error).message.slice(0, 300);
+      const msg = errMsg(e, 300);
       await db.update(s.newsEvents).set({ aiError: msg }).where(inArray(s.newsEvents.id, batch.map((b) => b.id)));
       return { enriched, error: msg };
     }

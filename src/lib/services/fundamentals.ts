@@ -3,6 +3,7 @@ import { getDb, schema as s } from "../db/client";
 import { secCompanyFacts, secRecentFilings, secFilingIndex, secFetchText, parseDataCenterRevenue, NVDA_CIK } from "../providers/sec";
 import { parseCompanyFacts, filingUrl } from "../providers/sec-parse";
 import { markSource } from "./sources";
+import { errMsg } from "../providers/http";
 import { computeValuation, historicalPE, pctChange, type QuarterRow } from "../calc/valuation";
 import type { JobResult } from "./jobs";
 
@@ -50,19 +51,19 @@ export async function refreshFundamentals(opts: { peers?: boolean } = {}): Promi
     await markSource("sec_companyfacts", { ok: true });
   } catch (e) {
     await markSource("sec_companyfacts", { ok: false, error: e });
-    return { items: 0, status: "error", message: (e as Error).message };
+    return { items: 0, status: "error", message: errMsg(e) };
   }
   try {
     n += await refreshDataCenterFromReleases();
   } catch (e) {
-    errors.push(`Data Center parsing: ${(e as Error).message}`);
+    errors.push(`Data Center parsing: ${errMsg(e)}`);
   }
   if (opts.peers !== false) {
     for (const [sym, cik] of Object.entries(PEER_CIKS)) {
       try {
         n += await storeParsed(sym, cik, parseCompanyFacts(await secCompanyFacts(cik)));
       } catch (e) {
-        errors.push(`${sym}: ${(e as Error).message}`);
+        errors.push(`${sym}: ${errMsg(e)}`);
       }
     }
   }

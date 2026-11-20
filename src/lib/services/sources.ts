@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { getDb, schema as s } from "../db/client";
-import { ProviderError } from "../providers/http";
+import { ProviderError, errMsg } from "../providers/http";
 
 export async function markSource(key: string, result: { ok: true } | { ok: false; error: unknown }) {
   const db = await getDb();
@@ -8,7 +8,7 @@ export async function markSource(key: string, result: { ok: true } | { ok: false
   if (result.ok) {
     await db.update(s.dataSources).set({ lastSuccessAt: now, lastAttemptAt: now }).where(eq(s.dataSources.key, key));
   } else {
-    const msg = result.error instanceof Error ? result.error.message : String(result.error);
+    const msg = errMsg(result.error);
     await db.update(s.dataSources).set({ lastAttemptAt: now, lastError: msg.slice(0, 500), lastErrorAt: now }).where(eq(s.dataSources.key, key));
   }
 }
