@@ -173,7 +173,7 @@ export async function enrichEvents(limit = 12): Promise<{ enriched: number; erro
     .orderBy(s.newsEvents.priorityRank, desc(s.newsEvents.lastPublishedAt))
     .limit(limit);
   if (!pending.length) return { enriched: 0 };
-  const llm = getLLM();
+  const llm = getLLM("news");
   let enriched = 0;
   for (let i = 0; i < pending.length; i += 6) {
     const batch = pending.slice(i, i + 6);

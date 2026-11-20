@@ -4,7 +4,7 @@ import { getSettings } from "@/lib/services/strategy";
 import { listSources } from "@/lib/services/sources";
 import { recentJobs } from "@/lib/services/jobs";
 import { JOB_LABELS, type JobName } from "@/lib/services/refresh";
-import { aiStatus } from "@/lib/ai/provider";
+import { aiStatus, dailyLimit, usageToday } from "@/lib/ai/provider";
 import { emailConfigured } from "@/lib/services/notifications";
 import { dbDriver } from "@/lib/db/client";
 import { authEnabled } from "@/lib/auth";
@@ -22,7 +22,9 @@ const INTEGRATIONS = [
 ];
 
 export default async function SettingsPage() {
-  const [settings, sources, jobs] = await Promise.all([getSettings(), listSources(), recentJobs(25)]);
+  const [settings, sources, jobs, usage] = await Promise.all([getSettings(), listSources(), recentJobs(25), usageToday()]);
+  const used = (purpose: string) => usage.filter((u) => u.purpose === purpose).reduce((a, u) => a + u.requests, 0);
+  const lim = (purpose: "analysis" | "news") => dailyLimit(purpose) ?? "no limit";
   const ai = aiStatus();
   const env = (k: string) => !!process.env[k] && (k !== "SEC_USER_AGENT" || /@/.test(process.env[k] ?? ""));
   const srcByKey = new Map(sources.map((s) => [s.key, s]));
@@ -53,9 +55,9 @@ export default async function SettingsPage() {
           })}
           <tr>
             <Td>AI ({ai.provider})<div className="text-[11px] text-faint">AI_PROVIDER, {ai.provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"}</div></Td>
-            <Td className="text-xs text-muted">News summaries, outlook, analyst chat · model {ai.model}</Td>
+            <Td className="text-xs text-muted">Outlook & chat: {ai.model} · news: {ai.newsModel}</Td>
             <Td>{ai.configured ? <Badge tone="up">Yes</Badge> : <Badge tone="muted">No</Badge>}</Td>
-            <Td colSpan={3} className="text-xs text-faint">Usage-based pricing by the provider. Chat limited to 30 questions/hour, outlook to 5/hour.</Td>
+            <Td colSpan={3} className="text-xs text-faint">Requests today (Pacific day): analysis {used("analysis")}/{lim("analysis")}, news {used("news")}/{lim("news")}. Set AI_DAILY_LIMIT / AI_NEWS_DAILY_LIMIT to stay inside free quotas.</Td>
           </tr>
           <tr>
             <Td>E-mail (Resend)<div className="text-[11px] text-faint">RESEND_API_KEY, NOTIFY_EMAIL_TO/FROM</div></Td>

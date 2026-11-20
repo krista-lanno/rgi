@@ -415,3 +415,16 @@ export const scheduledJobs = pgTable(
   },
   (t) => [index("jobs_time").on(t.job, t.startedAt)],
 );
+
+/** Requests per model per day, so free-tier quotas (e.g. Gemini) are never exceeded by background jobs. */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    id: serial("id").primaryKey(),
+    day: date("day", { mode: "string" }).notNull(), // in America/Los_Angeles, matching Gemini's daily reset
+    model: text("model").notNull(),
+    purpose: text("purpose").notNull(), // analysis | news
+    requests: integer("requests").notNull().default(0),
+  },
+  (t) => [uniqueIndex("ai_usage_unique").on(t.day, t.model, t.purpose)],
+);

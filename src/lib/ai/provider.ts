@@ -1,10 +1,18 @@
 import { z } from "zod";
+import { and, eq, sql } from "drizzle-orm";
 import { fetchJson, ProviderError } from "../providers/http";
+import { getDb, schema as s } from "../db/client";
 
 /**
  * Model-provider abstraction. Every call returns schema-validated structured data, so the UI never
  * renders free-form model output as if it were data. Swap providers with AI_PROVIDER.
+ *
+ * Two purposes can use different models (useful on free tiers):
+ *  - "analysis": outlook + chat (low volume, quality matters)  -> *_MODEL,      AI_DAILY_LIMIT
+ *  - "news":     news summaries (higher volume)                  -> *_NEWS_MODEL, AI_NEWS_DAILY_LIMIT
  */
+export type Purpose = "analysis" | "news";
+
 export type StructuredRequest<T> = {
   system: string;
   prompt: string;
@@ -18,14 +26,55 @@ export type StructuredRequest<T> = {
 export interface LLMProvider {
   name: string;
   model: string;
+  purpose: Purpose;
   generate<T>(req: StructuredRequest<T>): Promise<T>;
 }
 
-export function aiStatus(): { configured: boolean; provider: string; model: string; missing?: string } {
-  const p = (process.env.AI_PROVIDER ?? "anthropic").toLowerCase();
-  if (p === "openai") return { configured: !!process.env.OPENAI_API_KEY, provider: "openai", model: process.env.OPENAI_MODEL ?? "gpt-5", missing: process.env.OPENAI_API_KEY ? undefined : "OPENAI_API_KEY" };
-  return { configured: !!process.env.ANTHROPIC_API_KEY, provider: "anthropic", model: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5", missing: process.env.ANTHROPIC_API_KEY ? undefined : "ANTHROPIC_API_KEY" };
+const env = (k: string) => process.env[k]?.trim() || undefined;
+
+function modelFor(provider: string, purpose: Purpose): string {
+  if (provider === "openai") return (purpose === "news" ? env("OPENAI_NEWS_MODEL") : undefined) ?? env("OPENAI_MODEL") ?? "gpt-5";
+  return (purpose === "news" ? env("ANTHROPIC_NEWS_MODEL") : undefined) ?? env("ANTHROPIC_MODEL") ?? "claude-sonnet-5-5";
 }
+
+export function dailyLimit(purpose: Purpose): number | null {
+  const v = Number(purpose === "news" ? env("AI_NEWS_DAILY_LIMIT") : env("AI_DAILY_LIMIT"));
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+
+export function aiStatus(): { configured: boolean; provider: string; model: string; newsModel: string; missing?: string } {
+  const p = (env("AI_PROVIDER") ?? "anthropic").toLowerCase() === "openai" ? "openai" : "anthropic";
+  const keyName = p === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+  return { configured: !!env(keyName), provider: p, model: modelFor(p, "analysis"), newsModel: modelFor(p, "news"), missing: env(keyName) ? undefined : keyName };
+}
+
+// ---------------------------------------------------------------- daily usage (quota guard)
+
+/** Gemini resets daily quotas at midnight Pacific time, so count per Pacific day. */
+const quotaDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+
+export async function usageToday(): Promise<{ model: string; purpose: string; requests: number }[]> {
+  const db = await getDb();
+  return db.select({ model: s.aiUsage.model, purpose: s.aiUsage.purpose, requests: s.aiUsage.requests }).from(s.aiUsage).where(eq(s.aiUsage.day, quotaDay()));
+}
+
+async function reserveRequest(model: string, purpose: Purpose) {
+  const db = await getDb();
+  const day = quotaDay();
+  const limit = dailyLimit(purpose);
+  if (limit != null) {
+    const [row] = await db.select().from(s.aiUsage).where(and(eq(s.aiUsage.day, day), eq(s.aiUsage.model, model), eq(s.aiUsage.purpose, purpose)));
+    if ((row?.requests ?? 0) >= limit) {
+      throw new ProviderError("AI", `daily ${purpose} limit reached (${limit} requests for ${model}); resets at midnight Pacific time (09:00/10:00 Tallinn)`, 429, "rate_limited");
+    }
+  }
+  await db
+    .insert(s.aiUsage)
+    .values({ day, model, purpose, requests: 1 })
+    .onConflictDoUpdate({ target: [s.aiUsage.day, s.aiUsage.model, s.aiUsage.purpose], set: { requests: sql`${s.aiUsage.requests} + 1` } });
+}
+
+// ---------------------------------------------------------------- helpers
 
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const js = z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
@@ -41,11 +90,31 @@ async function validated<T>(schema: z.ZodType<T>, raw: unknown, retry: (err: str
   throw new ProviderError("AI", `model output did not match the expected structure: ${again.error.message.slice(0, 300)}`, undefined, "parse");
 }
 
+function parseJsonText(text: string, provider: string): unknown {
+  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const m = cleaned.match(/\{[\s\S]*\}/);
+    if (m) {
+      try {
+        return JSON.parse(m[0]);
+      } catch {
+        /* fall through */
+      }
+    }
+    throw new ProviderError(provider, "response was not valid JSON", undefined, "parse");
+  }
+}
+
+// ---------------------------------------------------------------- providers
+
 class AnthropicProvider implements LLMProvider {
   name = "anthropic";
-  constructor(public model: string, private key: string) {}
+  constructor(public model: string, public purpose: Purpose, private key: string) {}
 
   private async call<T>(req: StructuredRequest<T>, extra?: string): Promise<unknown> {
+    await reserveRequest(this.model, this.purpose);
     const messages = [...(req.history ?? []), { role: "user" as const, content: extra ? `${req.prompt}\n\nYour previous answer was invalid: ${extra}\nCall the tool again with valid input.` : req.prompt }];
     const body = {
       model: this.model,
@@ -70,30 +139,51 @@ class AnthropicProvider implements LLMProvider {
   }
 }
 
-class OpenAIProvider implements LLMProvider {
-  name = "openai";
-  constructor(public model: string, private key: string, private baseUrl: string) {}
+/**
+ * OpenAI Chat Completions and compatible endpoints (Gemini, Groq, OpenRouter...).
+ * Tries JSON-schema structured output first; if the endpoint rejects the schema (HTTP 400),
+ * falls back to plain JSON mode with the schema in the prompt and remembers that for this process.
+ */
+const jsonModeOnly = new Set<string>();
+
+class OpenAICompatibleProvider implements LLMProvider {
+  name: string;
+  constructor(public model: string, public purpose: Purpose, private key: string, private baseUrl: string) {
+    this.name = /generativelanguage\.googleapis\.com/.test(baseUrl) ? "gemini" : /groq\.com/.test(baseUrl) ? "groq" : "openai";
+  }
 
   private async call<T>(req: StructuredRequest<T>, extra?: string): Promise<unknown> {
+    const schema = jsonSchema(req.schema);
+    const useJsonMode = jsonModeOnly.has(this.baseUrl);
+    const system = useJsonMode
+      ? `${req.system}\n\nRespond with ONLY a JSON object (no prose, no code fences) that conforms to this JSON Schema named "${req.schemaName}":\n${JSON.stringify(schema)}`
+      : req.system;
     const messages = [
-      { role: "system", content: req.system },
+      { role: "system", content: system },
       ...(req.history ?? []),
       { role: "user", content: extra ? `${req.prompt}\n\nYour previous answer was invalid: ${extra}` : req.prompt },
     ];
     const body = {
       model: this.model,
       messages,
-      response_format: { type: "json_schema", json_schema: { name: req.schemaName, description: req.schemaDescription, schema: jsonSchema(req.schema), strict: false } },
+      response_format: useJsonMode ? { type: "json_object" } : { type: "json_schema", json_schema: { name: req.schemaName, description: req.schemaDescription, schema, strict: false } },
     };
-    const j = await fetchJson<{ choices: { message: { content: string } }[] }>(
-      `${this.baseUrl.replace(/\/$/, "")}/chat/completions`,
-      { method: "POST", headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" }, body: JSON.stringify(body), timeoutMs: 120_000 },
-      "OpenAI",
-    );
+    await reserveRequest(this.model, this.purpose);
     try {
-      return JSON.parse(j.choices[0].message.content);
-    } catch {
-      throw new ProviderError("OpenAI", "response was not valid JSON", undefined, "parse");
+      const j = await fetchJson<{ choices: { message: { content: string | null } }[] }>(
+        `${this.baseUrl.replace(/\/$/, "")}/chat/completions`,
+        { method: "POST", headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" }, body: JSON.stringify(body), timeoutMs: 120_000 },
+        this.name,
+      );
+      const content = j.choices?.[0]?.message?.content;
+      if (!content) throw new ProviderError(this.name, "empty response", undefined, "parse");
+      return parseJsonText(content, this.name);
+    } catch (e) {
+      if (!useJsonMode && e instanceof ProviderError && e.status === 400) {
+        jsonModeOnly.add(this.baseUrl);
+        return this.call(req, extra);
+      }
+      throw e;
     }
   }
 
@@ -102,9 +192,10 @@ class OpenAIProvider implements LLMProvider {
   }
 }
 
-export function getLLM(): LLMProvider {
+export function getLLM(purpose: Purpose = "analysis"): LLMProvider {
   const st = aiStatus();
   if (!st.configured) throw new ProviderError("AI", `AI is not configured: set ${st.missing} (see Settings)`, undefined, "not_configured");
-  if (st.provider === "openai") return new OpenAIProvider(st.model, process.env.OPENAI_API_KEY!, process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1");
-  return new AnthropicProvider(st.model, process.env.ANTHROPIC_API_KEY!);
+  const model = modelFor(st.provider, purpose);
+  if (st.provider === "openai") return new OpenAICompatibleProvider(model, purpose, env("OPENAI_API_KEY")!, env("OPENAI_BASE_URL") ?? "https://api.openai.com/v1");
+  return new AnthropicProvider(model, purpose, env("ANTHROPIC_API_KEY")!);
 }

@@ -85,6 +85,9 @@ Provider limits change. Check the linked pricing pages before relying on the num
 | Auth | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`; model via `ANTHROPIC_MODEL` / `OPENAI_MODEL` |
 | Cost | Usage-based. Roughly: one outlook ≈ 15-25k input tokens; news enrichment batches of 6 events |
 | Limits in app | Chat 30/hour, outlook 5/hour (manual), automatic outlook max once per 24 h (or earlier after high-importance news, at most every 2 h) |
+| Separate models | `OPENAI_NEWS_MODEL` / `ANTHROPIC_NEWS_MODEL` use a cheaper model for news; outlook and chat use `*_MODEL` |
+| Daily caps | `AI_DAILY_LIMIT` (outlook + chat) and `AI_NEWS_DAILY_LIMIT` (news), counted per Pacific-time day in the `ai_usage` table; usage shown in Settings |
+| Free option | Google Gemini free tier via its OpenAI-compatible endpoint. See `.env.example`. If the endpoint rejects the JSON schema format, the app falls back to JSON mode with the schema in the prompt |
 | Guardrails | The model only receives a retrieved, freshness-labelled context object; outputs are schema-validated; citations to IDs not in the context are removed and reported |
 
 ## 7. E-mail (optional): Resend
