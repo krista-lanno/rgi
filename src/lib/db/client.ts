@@ -9,20 +9,32 @@ type Holder = { db?: DB; ready?: Promise<DB>; driver?: "pg" | "pglite" };
 const g = globalThis as unknown as { __rgdDb?: Holder };
 const holder: Holder = (g.__rgdDb ??= {});
 
+/**
+ * Tolerates common copy-paste mistakes: surrounding quotes, whitespace, or the whole
+ * `DATABASE_URL=...` line pasted as the value. (Anything not starting with postgres:// is
+ * otherwise read by the pg driver as host "base".)
+ */
+export function databaseUrl(): string | undefined {
+  const raw = process.env.DATABASE_URL;
+  if (!raw?.trim()) return undefined;
+  return raw.trim().replace(/^DATABASE_URL\s*=\s*/, "").replace(/^["']|["']$/g, "").trim();
+}
+
 export function dbDriver(): "pg" | "pglite" {
-  return process.env.DATABASE_URL ? "pg" : "pglite";
+  return databaseUrl() ? "pg" : "pglite";
 }
 
 const migrationsFolder = () => path.join(process.cwd(), "drizzle");
 
 async function connect(): Promise<DB> {
-  if (process.env.DATABASE_URL) {
+  const url = databaseUrl();
+  if (url) {
     const { Pool } = await import("pg");
     const { drizzle } = await import("drizzle-orm/node-postgres");
     const pool = new Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: url,
       max: Number(process.env.DATABASE_POOL_MAX ?? 5),
-      ssl: /sslmode=require|supabase/.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined,
+      ssl: /sslmode=require|supabase/.test(url) ? { rejectUnauthorized: false } : undefined,
     });
     const db = drizzle(pool, { schema });
     // Pending migrations are applied on startup so the database never falls behind the code.
