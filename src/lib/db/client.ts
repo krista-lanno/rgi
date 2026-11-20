@@ -25,9 +25,17 @@ async function connect(): Promise<DB> {
       ssl: /sslmode=require|supabase/.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined,
     });
     const db = drizzle(pool, { schema });
-    if (process.env.AUTO_MIGRATE === "true") {
+    // Pending migrations are applied on startup so the database never falls behind the code.
+    // Set AUTO_MIGRATE=false to manage migrations only with `npm run db:migrate`.
+    if (process.env.AUTO_MIGRATE !== "false") {
       const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-      await migrate(db, { migrationsFolder: migrationsFolder() });
+      try {
+        await migrate(db, { migrationsFolder: migrationsFolder() });
+      } catch (e) {
+        // Two cold starts migrating at the same moment: wait for the other one, then re-check.
+        await new Promise((r) => setTimeout(r, 2000));
+        await migrate(db, { migrationsFolder: migrationsFolder() });
+      }
     }
     holder.driver = "pg";
     return db;

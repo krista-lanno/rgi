@@ -67,7 +67,7 @@ No market-data key yet? Import a daily price CSV (Date, Close) in Settings to ge
 ## Database and migrations
 
 - **Local (default):** nothing to do; PGlite migrates automatically (`AUTO_MIGRATE=false` disables).
-- **PostgreSQL / Supabase:** set `DATABASE_URL` (Supabase: Project Settings → Database → connection string, pooler URI), then:
+- **PostgreSQL / Supabase:** set `DATABASE_URL` (Supabase: Project Settings → Database → connection string, pooler URI). Pending migrations are applied automatically when the app starts (`AUTO_MIGRATE=false` turns this off). To set up or migrate manually:
 
 ```bash
 npm run db:setup       # applies drizzle/*.sql and seeds defaults (idempotent)
@@ -89,6 +89,7 @@ npm run db:setup       # applies drizzle/*.sql and seeds defaults (idempotent)
 1. Create a Supabase (or other Postgres) database and run `npm run db:setup` against it locally.
 2. Deploy to Vercel (or any Node host) with the same environment variables, plus `APP_PASSWORD`, `SESSION_SECRET` (long random string) and `CRON_SECRET`.
 3. Do not use PGlite on serverless hosts: their file system is not persistent.
+4. If a page shows "Something went wrong", open `/api/health` (after logging in). Production builds hide error messages; this page shows the real database error, missing tables and missing configuration.
 
 ## Security
 
