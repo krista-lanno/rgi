@@ -16,6 +16,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#0d0e13", width: "device-width", initialScale: 1 };
 
 export const dynamic = "force-dynamic";
+// Data refreshes triggered from the UI can take a few minutes (SEC files, throttled APIs, AI retries).
+export const maxDuration = 300;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   let unread = 0;

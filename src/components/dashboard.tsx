@@ -105,14 +105,14 @@ export function OutlookCard({ row, ai, compact = false }: { row: AssessmentRow |
 
       <div className="mt-4">
         <div className="text-[11px] uppercase tracking-wider text-faint">Why</div>
-        <ol className="mt-1.5 space-y-1.5 text-sm text-ink-soft">
+        <ul className="mt-1.5 space-y-1.5 text-sm text-ink-soft">
           {o.reasons.slice(0, 3).map((r, i) => (
             <li key={i} className="flex gap-2">
               <span className="text-lavender">{i + 1}.</span>
               <span>{r}</span>
             </li>
           ))}
-        </ol>
+        </ul>
       </div>
 
       {!compact && (

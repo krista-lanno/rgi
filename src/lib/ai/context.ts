@@ -7,6 +7,7 @@ import { getIndicators, getDrawdownAnalysis } from "../services/risk";
 import { listEvents, getEvent } from "../services/news";
 import { getPortfolioState } from "../services/strategy";
 import { performance as perf } from "../calc/market";
+import { lastJob } from "../services/jobs";
 import { pctChange } from "../calc/valuation";
 
 const r1 = (n: number | null | undefined) => (n == null ? null : Math.round(n * 10) / 10);
@@ -26,6 +27,11 @@ export async function buildContext(opts: { focusEventId?: number } = {}) {
     return id;
   };
   const gaps: string[] = [];
+  const jobState = async (job: string, label: string) => {
+    const j = await lastJob(job);
+    if (!j) return `${label} has never been run yet`;
+    return `${label} last ran ${j.finishedAt?.toISOString() ?? j.startedAt.toISOString()} with status "${j.status}"${j.message && j.status !== "success" ? ` (${j.message.slice(0, 160)})` : ""}`;
+  };
 
   const quote = await getQuote("NVDA");
   const daily = (await getBars("NVDA", "1day", 400)).map((b) => ({ ts: b.ts, close: b.close }));
@@ -34,9 +40,9 @@ export async function buildContext(opts: { focusEventId?: number } = {}) {
     const src = addSource({ title: `NVDA quote (${quote.source})`, publisher: quote.source, publishedAt: quote.asOf.toISOString() });
     quoteCtx = { sourceId: src, priceUsd: quote.price, dailyChangePct: r1(quote.changePct), freshness: quote.freshness.label, priceTimestamp: quote.asOf.toISOString(), marketSession: quote.marketStatus.session };
     if (quote.freshness.state === "stale") gaps.push("The latest NVDA price is stale.");
-  } else gaps.push("No current NVDA price available.");
+  } else gaps.push(`No current NVDA price available. ${await jobState("quotes", "The quotes job")}.`);
   const p = daily.length ? perf(daily, quote?.price ?? null) : null;
-  if (!daily.length) gaps.push("No price history stored (needed for performance and drawdowns).");
+  if (!daily.length) gaps.push(`No price history stored. ${await jobState("history", "The price history job")}.`);
 
   const dd = await getDrawdownAnalysis();
 
@@ -46,7 +52,7 @@ export async function buildContext(opts: { focusEventId?: number } = {}) {
   let fundSrc: string | null = null;
   const lastQ = view.quarters[view.quarters.length - 1];
   if (lastQ) fundSrc = addSource({ title: `NVIDIA financial statements via SEC EDGAR (latest FY${lastQ.fiscalYear} Q${lastQ.fiscalQuarter}, filed ${lastQ.meta.revenue?.filedAt ?? "?"})`, url: lastQ.meta.revenue?.sourceUrl ?? null, publisher: "SEC EDGAR", publishedAt: lastQ.meta.revenue?.filedAt ?? null });
-  else gaps.push("No fundamentals from SEC EDGAR yet.");
+  else gaps.push(`No fundamentals from SEC EDGAR yet. ${await jobState("fundamentals", "The fundamentals job")}.`);
   const dcMeta = lastQ?.meta.datacenter_revenue;
   const dcSrc = dcMeta ? addSource({ title: `Data Center revenue (${dcMeta.source === "manual" ? "entered manually" : "parsed from earnings release"})`, url: dcMeta.sourceUrl, publisher: dcMeta.source, publishedAt: dcMeta.filedAt }) : null;
   if (!dcMeta) gaps.push("Data Center segment revenue not available.");
@@ -98,7 +104,7 @@ export async function buildContext(opts: { focusEventId?: number } = {}) {
         nasdaq1mChangePct: macro.NASDAQCOM?.length ? r1(pctChange(last("NASDAQCOM")?.value, macro.NASDAQCOM.find((o) => Date.parse(o.date) >= Date.now() - 31 * 86_400_000)?.value)) : null,
       }
     : null;
-  if (!macroCtx) gaps.push("No macro data (FRED) available.");
+  if (!macroCtx) gaps.push(`No macro data (FRED) available. ${await jobState("macro", "The macro job")}.`);
 
   const indicators = (await getIndicators()).map((i) => ({ name: i.name, group: i.group, status: i.status, latest: i.latestValue, previous: i.previousValue, dataDate: i.dataDate, auto: i.isAuto, notes: i.notes }));
 
@@ -108,7 +114,7 @@ export async function buildContext(opts: { focusEventId?: number } = {}) {
     const id = addSource({ title: e.title, url: top?.url ?? null, publisher: [...new Set(e.articles.map((a) => a.publisher))].slice(0, 3).join(", "), publishedAt: e.lastPublishedAt.toISOString() });
     return { sourceId: id, title: e.title, date: e.lastPublishedAt.toISOString().slice(0, 10), category: e.category, importance: e.importance, verification: e.verification, primarySource: e.hasPrimarySource, articleCount: e.articleCount, aiSummary: e.aiSummary, excerpt: e.aiSummary ? undefined : top?.originalSummary?.slice(0, 300) };
   });
-  if (!events.length) gaps.push("No news events retrieved in the last 14 days.");
+  if (!events.length) gaps.push(`No news events retrieved in the last 14 days. ${await jobState("news", "The news job")}.`);
   let focus = null;
   if (opts.focusEventId) {
     const ev = await getEvent(opts.focusEventId);

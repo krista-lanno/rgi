@@ -27,10 +27,23 @@ export const JOBS = {
   news: () => refreshNews(),
   ai_outlook: async (): Promise<JobResult> => {
     if (!aiStatus().configured) return { items: 0, status: "error", message: "AI not configured" };
+    const missing = await missingCoreData();
+    if (missing.length) return { items: 0, status: "error", message: `Skipped to save AI quota: no ${missing.join(" and no ")} yet. Run the Quotes and Fundamentals jobs first.` };
     const row = await generateOutlook("cron");
     return { items: 1, message: `Outlook: ${row.outlook}` };
   },
 } as const;
+
+/** The outlook is only worth an AI request once a price and SEC fundamentals exist. */
+async function missingCoreData(): Promise<string[]> {
+  const db = await getDb();
+  const [q] = await db.select({ s: s.quotes.symbol }).from(s.quotes).where(eq(s.quotes.symbol, PRIMARY)).limit(1);
+  const [f] = await db.select({ id: s.financialMetrics.id }).from(s.financialMetrics).where(eq(s.financialMetrics.symbol, PRIMARY)).limit(1);
+  const out: string[] = [];
+  if (!q) out.push("price data");
+  if (!f) out.push("fundamentals");
+  return out;
+}
 
 export type JobName = keyof typeof JOBS;
 export const JOB_LABELS: Record<JobName, string> = {
